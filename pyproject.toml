@@ -11,7 +11,7 @@ dependencies = [
     "jaxlib",
     "tfp-nightly",
     "fastprogress",
-    "optax",
+    "optax>=0.2.3",
     "jaxtyping",
     "typing-extensions",
     "numpy"

@@ -9,6 +9,7 @@ from functools import partial
 import jax
 import jax.numpy as jnp
 import jax.random as jr
+import optax
 import pytest
 
 from jax import jit, vmap
@@ -190,3 +191,61 @@ def test_fit_em_carry_types_under_x64():
     result = subprocess.run([sys.executable, "-m", "pytest", __file__, "-q", "-k", "carry_types_match"],
                             capture_output=True, text=True, env={**os.environ, "JAX_ENABLE_X64": "1"})
     assert result.returncode == 0, result.stdout[-2000:]
+
+
+# ---------------------------------------------------------------------------------------------
+# fit_lbfgs is the full-batch, quasi-Newton counterpart of fit_sgd. The zoom line search in
+# optax.lbfgs needs a deterministic objective, so there are no minibatches here. These tests
+# exercise the real model classes rather than a toy quadratic.
+# ---------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("make_example", EXAMPLES, ids=lambda f: f.__name__)
+def test_fit_lbfgs_improves_marginal_log_prob(make_example):
+    """L-BFGS lowers the full-batch objective and returns a valid parameter pytree."""
+    model, params, props, emissions, inputs = make_example()
+    ll_before = model.marginal_log_prob(params, emissions, inputs=inputs)
+
+    fitted, losses = model.fit_lbfgs(params, props, emissions, inputs=inputs, num_iters=10)
+
+    assert losses.shape == (10,)
+    assert jnp.all(jnp.diff(losses) <= 1e-6), "zoom line search must guarantee sufficient decrease"
+    assert tree_structure(fitted) == tree_structure(params)
+    assert model.marginal_log_prob(fitted, emissions, inputs=inputs) > ll_before
+
+
+def test_fit_lbfgs_respects_frozen_parameters():
+    """Parameters marked trainable=False stay fixed, just as they do in fit_sgd."""
+    model, params, props, emissions, inputs = _lgssm()
+    props.dynamics.weights.trainable = False
+    frozen_weights = jnp.array(params.dynamics.weights)
+
+    fitted, losses = model.fit_lbfgs(params, props, emissions, inputs=inputs, num_iters=10)
+
+    assert jnp.allclose(fitted.dynamics.weights, frozen_weights)
+    assert losses[-1] < losses[0]
+
+
+def test_fit_lbfgs_zero_iters_and_custom_optimizer():
+    """num_iters=0 is a no-op, and a caller-supplied L-BFGS transform is accepted."""
+    model, params, props, emissions, inputs = _gaussian_hmm()
+
+    no_op, losses = model.fit_lbfgs(params, props, emissions, inputs=inputs, num_iters=0)
+    assert losses.shape == (0,)
+    _assert_trees_allclose(no_op, params)
+
+    custom = optax.lbfgs(memory_size=5)
+    fitted, losses = model.fit_lbfgs(params, props, emissions, inputs=inputs,
+                                     optimizer=custom, num_iters=5)
+    assert losses.shape == (5,)
+    assert jnp.all(jnp.diff(losses) <= 1e-6)
+    assert tree_structure(fitted) == tree_structure(params)
+
+
+def test_fit_lbfgs_under_jit():
+    """fit_lbfgs compiles as a single JAX program, with no Python-side progress bar."""
+    model, params, props, emissions, inputs = _lgssm()
+    fit = jit(lambda p: model.fit_lbfgs(p, props, emissions, inputs=inputs, num_iters=5))
+
+    _, losses = fit(params)
+    assert losses.shape == (5,)
+    assert jnp.all(jnp.diff(losses) <= 1e-6)
