@@ -20,7 +20,7 @@ from typing_extensions import Protocol
 from dynamax.parameters import to_unconstrained, from_unconstrained
 from dynamax.parameters import ParameterSet, PropertySet
 from dynamax.types import PRNGKeyT, Scalar
-from dynamax.utils.optimize import run_sgd
+from dynamax.utils.optimize import run_lbfgs, run_sgd
 from dynamax.utils.utils import ensure_array_has_batch_dim
 
 
@@ -85,6 +85,10 @@ class SSM(ABC):
     For SGD, any subclass that implements :meth:`marginal_log_prob` inherits the base class fitting function
 
     * :meth:`fit_sgd` run SGD to minimize the *negative* marginal log probability.
+
+    For quasi-Newton optimization, the same subclasses also inherit
+
+    * :meth:`fit_lbfgs` run full-batch L-BFGS with a line search to minimize the *negative* marginal log probability.
 
     """
 
@@ -504,3 +508,62 @@ class SSM(ABC):
 
         params = from_unconstrained(unc_params, props)
         return params, losses
+
+    def fit_lbfgs(
+        self,
+        params: ParameterSet,
+        props: PropertySet,
+        emissions: Union[Float[Array, "num_timesteps emission_dim"],
+                         Float[Array, "num_batches num_timesteps emission_dim"]],
+        inputs: Optional[Union[Float[Array, "num_timesteps input_dim"],
+                               Float[Array, "num_batches num_timesteps input_dim"]]]=None,
+        optimizer: Optional[optax.GradientTransformation]=None,
+        num_iters: int=50,
+    ) -> Tuple[ParameterSet, Float[Array, " niter"]]:
+        r"""Compute parameter MLE/MAP estimate using L-BFGS.
+
+        L-BFGS minimizes the *negative* marginal log probability,
+
+        $$\theta^\star = \mathrm{argmin}_\theta \; -\log p(y_{1:T}, \theta \mid u_{1:T})$$
+
+        using a limited-memory approximation to the inverse Hessian, with a zoom
+        line search choosing the step size at each iteration.
+
+        Unlike :meth:`fit_sgd`, this is a **full-batch**, deterministic method:
+        every iteration evaluates the objective on all sequences. The line search
+        requires the objective to be identical across iterations, so minibatching
+        would break its sufficient-decrease criterion. In exchange, L-BFGS needs
+        no learning-rate tuning and typically converges in far fewer iterations.
+
+        *Note:* ``emissions`` *and* ``inputs`` *can either be single sequences or batches of sequences.*
+
+        Args:
+            params: model parameters $\theta$
+            props: properties specifying which parameters should be learned
+            emissions: one or more sequences of emissions
+            inputs: one or more sequences of corresponding inputs
+            optimizer: an `optax` L-BFGS transformation. If ``None`` (default),
+                ``optax.lbfgs()`` is used, which requires ``optax >= 0.2.3``.
+            num_iters: number of L-BFGS iterations
+
+        Returns:
+            tuple of new parameters and losses (negative scaled marginal log probs)
+            over the course of the optimization.
+        """
+        # Make sure the emissions and inputs have batch dimensions
+        batch_emissions = ensure_array_has_batch_dim(emissions, self.emission_shape)
+        batch_inputs = ensure_array_has_batch_dim(inputs, self.inputs_shape)
+
+        unc_params = to_unconstrained(params, props)
+
+        def _objective(unc_params):
+            """Full-batch negative marginal log probability."""
+            params = from_unconstrained(unc_params, props)
+            lls = vmap(partial(self.marginal_log_prob, params))(batch_emissions, batch_inputs)
+            lp = self.log_prior(params) + lls.sum()
+            return -lp / batch_emissions.size
+
+        unc_params, _, losses = run_lbfgs(
+            _objective, unc_params, optimizer=optimizer, num_iters=num_iters)
+
+        return from_unconstrained(unc_params, props), losses

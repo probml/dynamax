@@ -105,3 +105,64 @@ def run_gradient_descent(objective,
 
     # Return the updated parameters
     return params, optimizer_state, losses
+
+
+def run_lbfgs(objective,
+              params,
+              optimizer=None,
+              num_iters=50):
+    """Minimize an objective using L-BFGS with a zoom line search.
+
+    Unlike :func:`run_sgd`, L-BFGS is a deterministic, full-batch quasi-Newton
+    method, so ``objective`` must take only the parameters and return a scalar.
+    If the loss depends on data, capture it in a closure before calling this
+    function.
+
+    This is a thin wrapper around ``optax.lbfgs`` (which chains
+    ``scale_by_lbfgs`` with ``scale_by_zoom_linesearch``). The line search
+    stores the objective value and gradient at the accepted iterate in the
+    optimizer state; ``optax.value_and_grad_from_state`` reuses them on the
+    following iteration, so each step needs only one gradient evaluation.
+
+    Args:
+        objective: Scalar objective taking ``params`` as its only argument.
+        params: Initial value of the parameters to be estimated.
+        optimizer: An ``optax`` L-BFGS transformation. If ``None`` (default),
+            ``optax.lbfgs()`` is constructed lazily, so importing this module
+            does not require ``optax >= 0.2.3``. Keep the default line search:
+            ``update`` needs the ``value``, ``grad`` and ``value_fn`` extra
+            arguments that the line search consumes.
+        num_iters: Number of L-BFGS steps.
+
+    Returns:
+        params: The optimized parameters giving a low loss.
+        optimizer_state: Final optimizer state, which can be used to resume.
+        losses: Objective value at the start of each step.
+    """
+    if optimizer is None:
+        # Requires optax >= 0.2.3; constructed here so the module imports cleanly
+        # on older optax versions that lack `optax.lbfgs`.
+        optimizer = optax.lbfgs()
+
+    opt_state = optimizer.init(params)
+    value_and_grad_fn = optax.value_and_grad_from_state(objective)
+
+    # One step of the algorithm
+    def train_step(carry, args):
+        """One step of the algorithm."""
+        del args
+        params, opt_state = carry
+        value, grads = value_and_grad_fn(params, state=opt_state)
+        updates, opt_state = optimizer.update(
+            grads, opt_state, params, value=value, grad=grads, value_fn=objective
+        )
+        params = optax.apply_updates(params, updates)
+        return (params, opt_state), value
+
+    # Run the optimizer
+    initial_carry = (params, opt_state)
+    (params, opt_state), losses = \
+        lax.scan(train_step, initial_carry, None, length=num_iters)
+
+    # Return the updated parameters
+    return params, opt_state, losses
