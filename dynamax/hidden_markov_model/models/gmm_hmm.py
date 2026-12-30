@@ -256,9 +256,9 @@ class GaussianMixtureHMM(HMM):
     :param initial_probs_concentration: $\alpha$
     :param transition_matrix_concentration: $\beta$
     :param transition_matrix_stickiness: optional hyperparameter to boost the concentration on the diagonal of the transition matrix.
-    :param emission_weights_concentration=: $\gamma$
+    :param emission_weights_concentration: $\gamma$
     :param emission_prior_mean: $\mu_0$
-    :param emission_prior_concentration: $\kappa_0$
+    :param emission_prior_mean_concentration: $\kappa_0$
     :param emission_prior_extra_df: $\nu_0 - N > 0$, the "extra" degrees of freedom, above and beyond the minimum of $\nu_0 = N$.
     :param emission_prior_scale: $\Psi_0$
 
@@ -542,7 +542,7 @@ class DiagonalGaussianMixtureHMM(HMM):
     :param initial_probs_concentration: $\alpha$
     :param transition_matrix_concentration: $\beta$
     :param transition_matrix_stickiness: optional hyperparameter to boost the concentration on the diagonal of the transition matrix.
-    :param emission_weights_concentration=: $\gamma$
+    :param emission_weights_concentration: $\gamma$
     :param emission_prior_mean: $\mu_0$
     :param emission_prior_mean_concentration: $\kappa_0$
     :param emission_prior_shape: $\alpha_0$
