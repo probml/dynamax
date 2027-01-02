@@ -147,7 +147,7 @@ class InputDrivenHMMTransitions(HMMTransitions):
         return params, props
 
     def log_prior(self, params: ParamsInputDrivenHMMTransitions) -> Scalar:
-        """Return the log-prior probability of the emission parameters.
+        """Return the log-prior probability of the transition parameters.
 
         Currently, there is no prior so this function returns 0.
         """
